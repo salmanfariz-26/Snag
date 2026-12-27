@@ -63,7 +63,11 @@ To run the web app locally, clone the repository and run `python3 -m http.server
 
 ### Try the Mac app
 
-With Apple's Command Line Tools installed, run these commands in Terminal.
+**Download.** Get [Snag-3.9.0-macOS-arm64.zip](https://github.com/salmanfariz-26/Snag/releases/download/v3.9.0/Snag-3.9.0-macOS-arm64.zip) from the [3.9.0 release](https://github.com/salmanfariz-26/Snag/releases/tag/v3.9.0). It needs an Apple silicon Mac with macOS 14 or later. Unzip it and move Snag.app to Applications.
+
+The app is ad hoc signed and Apple has not notarized it, so macOS blocks it the first time you open it. If you trust this download, open **System Settings → Privacy & Security**, scroll down and click **Open Anyway**. You need to do this once. To check the file first, run `shasum -a 256 Snag-3.9.0-macOS-arm64.zip` and compare the result with the `.sha256` file on the release page.
+
+**Or build it yourself.** With Apple's Command Line Tools installed, run these commands in Terminal.
 
 ```sh
 git clone https://github.com/salmanfariz-26/Snag.git

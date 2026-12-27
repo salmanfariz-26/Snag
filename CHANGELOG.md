@@ -7,6 +7,7 @@
 - Restore ideas take account of reads of the same static storage key in the file. A failed browser save now tells you which changes apply only in the current tab.
 - Loop estimates distinguish repeated scans of the same collection, separate collections and dependent inner loops. Fixed slices and changing regular expressions receive fewer optimization suggestions.
 - The evaluation scripts reject missing comparisons and undersized user samples. Correlation is reported as null for constant or single samples.
+- The Mac app has an icon, includes the licence of the parser it bundles, and can be downloaded from the release page (Apple silicon, not notarized).
 - The shipped argument-order model and review limits are unchanged.
 
 ## 3.8.2
