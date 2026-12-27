@@ -206,6 +206,17 @@ with sync_playwright() as p:
     fixpage.locator(".note", has_text="parseInt receives the index").first.click()
     fixpage.wait_for_selector(".patch")
     assert fixpage.inner_text(".patch").strip() == 'const n = ["10", "20"].map(s => parseInt(s, 10));', fixpage.inner_text(".patch")
+    # 3.9: blocked storage leaves the review usable and tells the user what was unsaved.
+    private = browser.new_page()
+    private.add_init_script("Storage.prototype.setItem = () => { throw new Error('storage unavailable') }")
+    private.goto(url)
+    private.wait_for_selector(".note")
+    private.click("#detail .verdict.incorrect")
+    assert "Could not save feedback" in private.inner_text("#notice")
+    private.click("#detail .hide > button")
+    private.click("text=Hide this one")
+    assert "Could not save dismissed findings" in private.inner_text("#notice")
+    assert private.locator(".note").count() == 6
     browser.close()
     print("Suggested correction from the original line,", end=" ")
     print("Demo, filters, ideas, dismissal, feedback, explanations, workspace identity, TypeScript syntax and control flow, persistence, paste, syntax errors, narrow screen, file selection, clear and a parser that fails to load passed.")

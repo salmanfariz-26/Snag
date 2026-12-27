@@ -37,6 +37,7 @@ Snag started on 23 December 2026 as a small Mac panel and grew one step at a tim
 | 3.8 | An attempt to improve the model. Nothing beat the 3.3 model at the same false-alarm rate, so it stayed. | [branch](https://github.com/salmanfariz-26/Snag/tree/v3.8) · [PR #9](https://github.com/salmanfariz-26/Snag/pull/9) |
 | 3.8.1 | Stabilization, continuous integration, and a test of every suggested fix on 4,263 real files. | [branch](https://github.com/salmanfariz-26/Snag/tree/rc-3.8) · [PR #11](https://github.com/salmanfariz-26/Snag/pull/11) · [release](https://github.com/salmanfariz-26/Snag/releases/tag/v3.8.1) |
 | 3.8.2 | Renamed from CodePerch to Snag, a new mark, three detection fixes. | [branch](https://github.com/salmanfariz-26/Snag/tree/rename-snag) · [PR #14](https://github.com/salmanfariz-26/Snag/pull/14) · [release](https://github.com/salmanfariz-26/Snag/releases/tag/v3.8.2) |
+| 3.9.0 | Context-aware checks for JavaScript and TypeScript, clearer loop estimates and storage warnings. | [Changelog](CHANGELOG.md) |
 
 ## How well does it work?
 
@@ -56,7 +57,7 @@ To run the web app locally, clone the repository and run `python3 -m http.server
 
 ## Native Mac edition
 
-**3.8.2 · macOS 14+ · SwiftUI and AppKit · Shared review engine and ML · Optional local Qwen3 via Ollama**
+**3.9.0 · macOS 14+ · SwiftUI and AppKit · Shared review engine and ML · Optional local Qwen3 via Ollama**
 
 ![A local review of a full array sort](media/local-check.png) ![A local model flags a missing quantity in a cart calculation](media/ai-review.png)
 

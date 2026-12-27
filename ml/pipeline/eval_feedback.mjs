@@ -24,7 +24,8 @@ for (const f of ['pairs', 'model', 'structure', 'project', 'vendor/babel-parser'
 const F = globalThis.PerchFeedback
 
 const args = process.argv.slice(2)
-const USERS = Number(args[args.indexOf('--users') + 1]) || 300
+const USERS = args.includes('--users') ? Number(args[args.indexOf('--users') + 1]) : 300
+if (!Number.isSafeInteger(USERS) || USERS < 2) throw new Error('--users must be an integer of at least 2 for paired statistics')
 const SESSIONS = 15, TOP = 8
 
 // Seeded randomness.
@@ -149,7 +150,9 @@ for (const [name, make] of Object.entries(strategies)) {
 const SHIPPED = 'Beta posterior, rule + kind (shipped, docs/feedback.js)'
 const paired = {}
 for (const name of Object.keys(perUser)) if (name !== SHIPPED) {
-  const d = perUser[SHIPPED].map((x, i) => x - perUser[name][i]), m = d.reduce((a, b) => a + b, 0) / d.length
+  const d = perUser[SHIPPED].map((x, i) => x - perUser[name][i])
+  if (d.length < 2) throw new Error('Paired statistics need at least two observations')
+  const m = d.reduce((a, b) => a + b, 0) / d.length
   const sd = Math.sqrt(d.reduce((a, b) => a + (b - m) ** 2, 0) / (d.length - 1))
   paired['shipped minus ' + name] = {mean: +m.toFixed(4), ci95: +(1.96 * sd / Math.sqrt(d.length)).toFixed(4), users_better: d.filter(x => x > 1e-9).length, users_worse: d.filter(x => x < -1e-9).length}
 }

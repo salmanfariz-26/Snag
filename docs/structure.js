@@ -110,7 +110,9 @@ globalThis.PerchStructure = (() => {
       }
       if (!vars) return
       const end = py ? py.end(i) : braceBody(lines, close, i)
-      loops.push({line: i, end, vars, over, index})
+      const bounded = lang === 'py' ? /\bin\s+range\(\s*\d+\s*\)|\[:\s*\d+\s*\]/.test(l) :
+        /\.slice\(\s*0\s*,\s*\d+\s*\)|;\s*[\w$]+\s*<=?\s*\d+\s*;/.test(l)
+      loops.push({line: i, end, vars, over, index, bounded})
     })
     return loops
   }
@@ -245,7 +247,7 @@ globalThis.PerchStructure = (() => {
             'Give the inner loop its own variable name.', '', 'loop-variable-reused')
       }
       // Nested lookup: an equality between an outer and an inner loop value.
-      if (outer.vars.length && inner.vars.length && !flaggedNest.has(outer.line)) {
+      if (!outer.bounded && !inner.bounded && outer.vars.length && inner.vars.length && !flaggedNest.has(outer.line)) {
         const ov = outer.vars.map(word), iv = inner.vars.map(word)
         for (let i = inner.line; i <= Math.min(inner.end, inner.line + LOOP_LIMIT); i++) {
           const l = lines[i]
@@ -267,11 +269,19 @@ globalThis.PerchStructure = (() => {
           break
         }
       }
-      if (outers.length >= 2 && inner.over && outers.every(o => o.over) && !flaggedNest.has('d' + outers[0].line)) {
+      if (outers.length >= 2 && !flaggedNest.has('d' + outers[0].line)) {
+        const levels = [...outers, inner].slice(-3)
+        if (levels.some(o => !o.over || o.bounded)) continue
         flaggedNest.add('d' + outers[0].line)
-        add(inner.line, 'Complexity', 'info', 'possible', 'Three nested loops, O(n³)', 'This loop runs inside two other loops (lines ' + outers.map(o => o.line + 1).join(' and ') + ').',
-          'Doubling the input makes this part about eight times slower.', 'Check whether one level can become a lookup table or a precomputed sum. Matrix-style work may genuinely need all three.',
-          '', 'triple-nested-loop', {estimate: 'O(n³)'})
+        const same = levels.every(o => o.over === inner.over)
+        const dependent = levels.some((o, i) => levels.slice(0, i).some(p => p.vars.includes(o.over.split('.')[0])))
+        const cost = dependent ? '' : same ? 'O(n³)' : 'O(n × m × k)'
+        add(inner.line, 'Complexity', 'info', 'possible', 'Three nested loops' + (cost ? ', ' + cost : ''),
+          'The three loops iterate over ' + levels.map(o => o.over).join(', ') + '.',
+          dependent ? 'The inner collections depend on the current item. Count the total items visited across all parents.'
+            : 'If every pass scans the full collection, multiply the three lengths to estimate the work.',
+          'Check the actual loop bounds and early exits before changing the algorithm.',
+          '', 'triple-nested-loop', {estimate: cost})
       }
     }
     for (const loop of loops) {

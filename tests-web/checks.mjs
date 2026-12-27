@@ -793,6 +793,75 @@ check('unsafe source edits keep the warning without a replacement', () => {
   const loop = 'export function f(a) { for (let i = a.length; /* keep */ i > 0; --i) log(a[i]) }'
   assert.deepEqual(findings('a.js', loop).filter(n => n.rule === 'index-past-end').map(n => n.suggestion), [''])
 })
+check('3.9 references, safe match prefixes and direct find reads', () => {
+  const hits = (text, rule) => findings('app.js', text).filter(n => n.rule === rule)
+  const typo = 'misspelled-name', match = 'No-match case is not handled', find = 'Missing item is not handled'
+  assert.equal(hits('const total = 1; const obj = {totl: /totl/}', typo).length, 0)
+  assert.equal(hits('const total = 1; /totl/.test(totl)', typo)[0].suggestion, 'const total = 1; /totl/.test(total)')
+  for (const pattern of ['/\\s*/', '/^\\s*/', '/^[ \\t]*/', '/.*/'])
+    assert.equal(hits('const x = s.match(' + pattern + ')[0]', match).length, 0, pattern)
+  for (const pattern of ['/\\s+/', '/^\\s*abc/', '/(cat)/', 'pattern'])
+    assert.equal(hits('const x = s.match(' + pattern + ')[0]', match).length, 1, pattern)
+  assert.equal(hits('s.match(re)?.[1]', match).length, 0)
+  for (const expr of ['xs.find(x => x.id)?.name', '(xs.find(x => f(x)) || fallback).name',
+    '(xs.find(x => x.id) ?? {}).name', 'xs.find(x => x.id) && other().name'])
+    assert.equal(hits(expr, find).length, 0, expr)
+  assert.equal(hits('xs.find(\n  x => f(x)\n).name', find).length, 1)
+  assert.equal(hits('xs.find(f)?.id; ys.find(g)[0]', find).length, 1)
+  const execution = 'Code built from text is executed'
+  assert.equal(hits('const pattern = /eval(foo)/', execution).length, 0)
+  assert.equal(hits('eval(input)', execution).length, 1)
+  assert.equal(hits('new Function(input)', execution).length, 1)
+})
+
+check('3.9 catch boundaries and documented intent', () => {
+  const silent = text => findings('a.js', text).filter(n => n.title === 'Silent error handling').map(n => n.line)
+  assert.deepEqual(silent('try { read() } catch { return null }\ntry { save() } catch {}'), [2])
+  assert.deepEqual(silent('try { read() } catch {\n // intentionally ignored: optional cache\n}'), [])
+  assert.deepEqual(silent('try { read() } catch {\n // TODO\n}'), [1])
+  assert.deepEqual(silent('try { read() } catch { /* best effort */ } try { save() } catch {}'), [1])
+  assert.ok(titles('a.py', 'try:\n    go()\nexcept ValueError:\n    pass').includes('Exception discarded'))
+  assert.ok(!titles('a.py', 'try:\n    go()\nexcept ValueError:\n    pass  # safe to ignore').includes('Exception discarded'))
+})
+
+check('3.9 diagnostic output and repeated imports', () => {
+  const debug = path => titles(path, 'console.log(result)').includes('Debug output left in')
+  for (const path of ['test/a.js', 'src/foo.spec.js', 'scripts/run.js', 'benchmarks/run.js', 'ml/eval_speed.mjs', 'evaluate.mjs'])
+    assert.equal(debug(path), false, path)
+  for (const path of ['src/client.js', 'inspector.js', 'contest.js', 'src/description.js']) assert.equal(debug(path), true, path)
+  assert.ok(titles('tests/run.js', 'try { run() } catch {}').includes('Silent error handling'))
+  const repeated = text => review(['a.py', 'b.py'].map(path => ({path, text}))).notes.some(n => n.rule === 'duplicate-across-files')
+  assert.equal(repeated('import collections\nimport statistics\nimport tempfile\nimport warnings\nfrom pathlib import Path\nROOT = Path.cwd()'), false)
+  assert.equal(repeated('result = prepare(x)\nresult = update(result)\nvalues = process(result)\nvalues = check(values)\nsave(values)\nreport(values)'), true)
+})
+
+check('3.9 restore ideas distinguish storage keys and invalidate after edits', () => {
+  const session = PerchEngine.session()
+  const asks = text => session.review([{path: 'a.ts', text}]).notes.some(n => n.title === 'Offer a restore option')
+  const save = 'localStorage.setItem("draft", state)\n'
+  assert.equal(asks(save + "localStorage.getItem('draft')"), false)
+  assert.equal(asks(save + "localStorage.getItem('other')"), true)
+  assert.equal(asks(save + "// localStorage.getItem('draft')"), true)
+  assert.equal(asks("const key = 'draft'\nlocalStorage.getItem(key)\n" + save), false)
+  assert.equal(asks(save + "localStorage.getItem('draft'); localStorage.setItem('other', state)"), true)
+  assert.equal(asks('function f(localStorage) { localStorage.setItem(key, value) }'), false)
+})
+
+check('3.9 loop costs and repeated work', () => {
+  const loop = body => titles('a.js', 'for (const x of xs) {\n  ' + body + '\n}')
+  const search = 'Linear search inside a loop', pattern = 'Pattern rebuilt on every pass'
+  assert.ok(!loop('"abc".includes(x)').includes(search))
+  assert.ok(!loop('text.indexOf(x, pos)').includes(search))
+  assert.ok(loop('if (ys.includes(x)) use(x)').includes(search))
+  assert.ok(!loop('new RegExp(x)').includes(pattern))
+  assert.ok(loop('new RegExp("abc", "i")').includes(pattern))
+  const nested = (a, b, c) => titles('a.py', 'for x in ' + a + ':\n    for y in ' + b + ':\n        for z in ' + c + ':\n            go(x, y, z)')
+  assert.ok(nested('xs', 'xs', 'xs').includes('Three nested loops, O(n³)'))
+  assert.ok(nested('xs', 'ys', 'zs').includes('Three nested loops, O(n × m × k)'))
+  assert.ok(nested('files', 'x.groups', 'y.items').includes('Three nested loops'))
+  assert.ok(!titles('a.js', 'for (const a of xs.slice(0, 2)) {\n  for (const b of ys) {\n    if (a.id === b.parent) link(a, b)\n  }\n}').some(t => t.startsWith('Nested loop lookup')))
+})
+
 check('constant HTML before a closing brace, literals and typeof in or/and conditions (3.8.2)', () => {
   const html = text => findings('a.js', text).filter(n => n.title === 'HTML built from a variable').map(n => n.line)
   // a fixed string stays safe when braces or parentheses close on the same line

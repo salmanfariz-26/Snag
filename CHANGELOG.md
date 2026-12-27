@@ -1,5 +1,14 @@
 # Changelog
 
+## 3.9.0 (unreleased)
+
+- JavaScript and TypeScript checks use identifier references and real call boundaries. A regular expression or property key no longer creates a spelling warning. Direct reads after a fallible match or search still trigger a warning.
+- Empty handlers with a documented fallback, repeated imports and evaluation scripts produce fewer cleanup warnings. Bugs in those scripts remain eligible for review.
+- Restore ideas take account of reads of the same static storage key in the file. A failed browser save now tells you which changes apply only in the current tab.
+- Loop estimates distinguish repeated scans of the same collection, separate collections and dependent inner loops. Fixed slices and changing regular expressions receive fewer optimization suggestions.
+- The evaluation scripts reject missing comparisons and undersized user samples. Correlation is reported as null for constant or single samples.
+- The shipped argument-order model and review limits are unchanged.
+
 ## 3.8.2
 
 **Renamed from CodePerch to Snag.** The site moves to https://salmanfariz-26.github.io/Snag/ and the Mac app to Snag.app. Saved feedback in the browser is kept; the Mac app's saved preferences start fresh because its bundle identifier changed.
