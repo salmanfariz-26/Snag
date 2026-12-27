@@ -1,6 +1,6 @@
 # Changelog
 
-## 3.9.0 (unreleased)
+## 3.9.0
 
 - JavaScript and TypeScript checks use identifier references and real call boundaries. A regular expression or property key no longer creates a spelling warning. Direct reads after a fallible match or search still trigger a warning.
 - Empty handlers with a documented fallback, repeated imports and evaluation scripts produce fewer cleanup warnings. Bugs in those scripts remain eligible for review.
