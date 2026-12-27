@@ -31,13 +31,13 @@ globalThis.PerchSemantic = (() => {
       // A module-only complaint (with, octal literals, reserved words in strict mode) in a file that
       // parses cleanly as a script: it is a script.
       if (ast.errors && ast.errors.length && ext !== 'ts' && ext !== 'tsx' && ext !== 'mts' && ext !== 'cts') {
-        try { const s = babel.parse(text, {...options, sourceType: 'script'}); if (!s.errors || !s.errors.length) return {ast: s, errors: []} } catch {}
+        try { const s = babel.parse(text, {...options, sourceType: 'script'}); if (!s.errors || !s.errors.length) return {ast: s, errors: []} } catch { /* Intentional fallback to the original module diagnostics. */ }
       }
       return {ast, errors: ast.errors || []}
     } catch (e) {
       // CommonJS files with "use strict" quirks or with-statements parse as scripts.
       if (ext !== 'ts' && ext !== 'tsx') {
-        try { const ast = babel.parse(text, {...options, sourceType: 'script'}); return {ast, errors: ast.errors || []} } catch {}
+        try { const ast = babel.parse(text, {...options, sourceType: 'script'}); return {ast, errors: ast.errors || []} } catch { /* Intentional fallback to the original module diagnostics. */ }
       }
       return {ast: null, errors: [e]}
     }
@@ -836,7 +836,7 @@ globalThis.PerchSemantic = (() => {
 
   // ---- the checks
   const BUILTIN_WATCH = new Set(['NaN', 'parseInt', 'Array', 'Number', 'Object', 'JSON', 'Promise', 'Math', 'undefined'])
-  function analyzeJs(text, ext, add) {
+  function analyzeJs(text, ext, add, inspectTree) {
     const r = parse(text, ext)
     if (!r || !r.ast || r.errors.some(e => !NOT_SYNTAX.test(e.reasonCode || ''))) return null
     const ast = r.ast
@@ -1131,6 +1131,7 @@ globalThis.PerchSemantic = (() => {
         name + ' is always 0 here, so ' + src(n) + (n.operator === '%' ? ' is always NaN.' : ' is Infinity or NaN.'),
         'JavaScript doesn\'t throw on this; the bad number spreads quietly into later results.', 'Check for 0 before dividing, or use the value you meant.', '', 'divide-by-zero')
     }
+    if (inspectTree) inspectTree(tree)
     return facts
   }
 

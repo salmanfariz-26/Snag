@@ -53,7 +53,7 @@ globalThis.PerchFeedback = (() => {
           votes[id] = {v: v.v, at: v.at, r: v.r, k: null, x: !(s.rules && s.rules[v.r])}
         return {...empty(), hiddenRules: {...s.hiddenRules}, votes, updated: s.updated || 0}
       }
-    } catch {}
+    } catch { return empty() }
     return empty()
   }
   // For storage: session-scoped projects stay in memory only.

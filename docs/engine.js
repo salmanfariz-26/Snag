@@ -283,6 +283,105 @@ globalThis.PerchEngine = (() => {
     return defs
   }
 
+  // Reuse the semantic pass's bindings and parent links. No tree escapes this review.
+  function reviewContext(tree, text) {
+    const {parents, refOf} = tree
+    const names = new Map(), emptyCatch = new Set(), unsafeMatch = new Set(), unsafeFind = new Set()
+    const execution = new Set(), searches = new Set(), filters = new Set(), patterns = new Set()
+    const reads = new Set(), writes = new Map()
+    const line = n => n.loc.start.line - 1
+    const decl = n => refOf.get(n)?.decl
+    const literal = n => n?.type === 'StringLiteral' || (n?.type === 'TemplateLiteral' && !n.expressions.length)
+    const initial = n => decl(n)?.kind === 'const' ? decl(n).init : n
+    const method = n => n?.type === 'CallExpression' && n.callee.type === 'MemberExpression' && !n.callee.computed && n.callee.property.name
+    for (const {node, decl} of tree.refs) {
+      if (decl || !node.loc || node.end - node.start !== node.name.length) continue
+      const i = line(node)
+      if (!names.has(i)) names.set(i, [])
+      names.get(i).push({name: node.name, col: node.loc.start.column})
+    }
+    function storage(n, op) {
+      const obj = n.callee.object
+      if (obj.name !== 'localStorage' || decl(obj)) return
+      const key = initial(n.arguments[0])
+      const value = key?.type === 'StringLiteral' ? key.value :
+        literal(key) ? key.quasis[0].value.cooked : null
+      if (op === 'getItem') {
+        if (value != null) reads.add(value)
+      } else {
+        const i = line(n)
+        if (!writes.has(i)) writes.set(i, [])
+        writes.get(i).push(value)
+      }
+    }
+    function search(n) {
+      const receiver = initial(n.callee.object)
+      if (literal(receiver) || n.arguments.length !== 1) return
+      if (receiver?.type === 'ArrayExpression' && receiver.elements.length <= 8 &&
+          receiver.elements.every(e => e?.type !== 'SpreadElement')) return
+      if (method(n) === 'indexOf' && parents.get(n)?.type !== 'BinaryExpression') return
+      const knownArray = receiver?.type === 'ArrayExpression' || receiver?.type === 'CallExpression' && /^(?:map|filter|flat|flatMap|split)$/.test(method(receiver))
+      // A Set cannot replace substring searches, common in parsers.
+      if (literal(n.arguments[0]) && !knownArray) return
+      // Only count a filter callback, not a later unrelated call on the same line.
+      for (let p = parents.get(n); p; p = parents.get(p)) {
+        if (/Function|Method/.test(p.type)) {
+          const call = parents.get(p)
+          if (method(call) === 'filter' && call.arguments[0] === p) filters.add(line(n))
+          return
+        }
+        if (/^(?:For(?:Of|In)?|While|DoWhile)Statement$/.test(p.type)) {
+          searches.add(line(n))
+          return
+        }
+      }
+    }
+    for (const [n, parent] of parents) {
+      if (n.type === 'CatchClause' && n.body.body.every(s => s.type === 'EmptyStatement')) {
+        const comment = text.slice(n.body.start + 1, n.body.end - 1)
+        if (!intentional(comment)) emptyCatch.add(line(n))
+      }
+      if (n.type === 'NewExpression' && n.callee.name === 'RegExp' && !decl(n.callee) &&
+          n.arguments.every(a => literal(a) || a.type === 'RegExpLiteral')) patterns.add(line(n))
+      if (((n.type === 'CallExpression' || n.type === 'OptionalCallExpression') && n.callee.name === 'eval') ||
+          (n.type === 'NewExpression' && n.callee.name === 'Function')) execution.add(line(n.callee))
+      const op = method(n)
+      if (op === 'getItem' || op === 'setItem') storage(n, op)
+      if (op === 'includes' || op === 'indexOf') search(n)
+      if (op !== 'match' && op !== 'find') continue
+      if (parent?.type !== 'MemberExpression' || parent.object !== n || parent.optional) continue
+      if (op === 'find') unsafeFind.add(line(n))
+      else {
+        // A zero-width prefix always matches, even on empty input. Never run a user's pattern.
+        const re = n.arguments[0]
+        if (re?.type === 'RegExpLiteral' && !re.flags.includes('y') &&
+            /^\^?(?:\\[sSdDwW]|\.|\[(?: |\\t|\\s)+\])\*$/.test(re.pattern)) continue
+        unsafeMatch.add(line(n))
+      }
+    }
+    const restore = new Set()
+    for (const [i, keys] of writes) if (keys.some(key => !reads.has(key))) restore.add(i)
+    return {names, execution, emptyCatch, unsafeMatch, unsafeFind, searches, filters, patterns, restore}
+  }
+  function intentional(comment) {
+    return /\b(?:intentionally (?:ignored?|swallowed)|intentional fallback|best[- ]effort|safe to ignore|ignored? by design)\b/i.test(comment)
+  }
+  function toolOutput(path, first) {
+    const parts = path.toLowerCase().split(/[\\/]/)
+    const file = parts.pop().replace(/\.[^.]+$/, '')
+    return /^#!.*\b(?:node|deno|bun)\b/.test(first) ||
+      parts.some(p => /^(?:__tests__|tests?|specs?|scripts?|cli|bin|bench(?:marks?)?|eval(?:uations?)?)$/.test(p)) ||
+      /^(?:test|spec|cli|bench(?:mark)?|eval(?:uate)?)(?:[._-]|$)|[._-](?:test|spec|cli|bench(?:mark)?|eval)$/.test(file)
+  }
+  function repeatedCode(lines, i) {
+    let count = 0
+    for (let j = i; j < i + 6; j++) {
+      const t = lines[j].trim()
+      if (t.length > 10 && !/^(?:import\b|from\s+[\w.]+\s+import\b|#include\b)/.test(t)) count++
+    }
+    return count >= 4
+  }
+
   // ---- checks over one file
   function analyzeFile(path, text) {
     const ext = path.split('.').pop().toLowerCase(), js = jsTypes.test(ext), py = ext === 'py', java = ext === 'java'
@@ -376,6 +475,17 @@ globalThis.PerchEngine = (() => {
         add(f.line, 'Bug risk', 'high', f.certainty, f.title, f.reason, 'Python raises TypeError when this line runs.', f.action, '', 'py-arg-count')
     }
 
+    // Collect context early, then emit semantic findings at their original priority.
+    let context = null
+    const semantic = []
+    if (js && syntaxOk && globalThis.PerchSemantic && globalThis.babelParser && text.length <= 400000) {
+      try {
+        notes.facts = PerchSemantic.analyzeJs(text, ext, (...args) => semantic.push(args),
+          tree => { context = reviewContext(tree, text) })
+      } catch { notes.facts = null }
+    }
+    const quietLogs = js && toolOutput(path, raw[0])
+
     // Misspelled names: used once, never defined, one edit away from a defined name.
     if ((py || /^(js|ts|mjs|cjs)$/.test(ext)) && syntaxOk && !/\bimport\s+\*|\bwith\s*\(|\beval\s*\(/.test(text)) {
       const joined = py ? lines.join('\n').replace(/\(([^()]*)\)/g, m => m.replace(/\n/g, ' ')).split('\n') : lines
@@ -387,7 +497,7 @@ globalThis.PerchEngine = (() => {
       lines.forEach((line, i) => {
         if (py && /^\s*(?:from|import)\b/.test(line)) return
         if (!py && /^\s*(?:import|export\s+\{)/.test(line)) return
-        for (const {name} of usedNames(line, py)) {
+        for (const {name, col} of (context ? context.names.get(i) || [] : usedNames(line, py))) {
           if (flagged.has(name) || defined.has(name) || name.length < 4 || occurrences.get(name) > 2) continue
           if (py ? PY_BUILTINS.has(name) || PY_KEYWORDS.has(name) : JS_GLOBALS.has(name) || JS_KEYWORDS.has(name)) continue
           const match = pool.find(d => near(name, d))
@@ -395,7 +505,7 @@ globalThis.PerchEngine = (() => {
           flagged.add(name)
           add(i, 'Bug risk', 'medium', 'possible', 'Name may be misspelled', name + ' is used here but never defined in this file. ' + match + ' is defined and differs by one character.',
             py ? 'Python raises NameError when this line runs.' : 'This throws ReferenceError, or silently reads undefined on a global object.',
-            'If you meant ' + match + ', rename it here. If ' + name + ' comes from elsewhere, import it explicitly.', fix(i, new RegExp('(?<![\\w$.])' + name.replace(/\$/g, '\\$') + '(?![\\w$])'), () => match), 'misspelled-name')
+            'If you meant ' + match + ', rename it here. If ' + name + ' comes from elsewhere, import it explicitly.', {line: raw[i].slice(0, col) + match + raw[i].slice(col + name.length)}, 'misspelled-name')
         }
       })
     }
@@ -416,16 +526,17 @@ globalThis.PerchEngine = (() => {
         opensLoop = /^(?:async\s+)?(?:for|while)\b.*:\s*$/.test(l)
       } else if (js) {
         opensLoop = /^(?:for|while)\s*\(|\.forEach\(/.test(l) && l.endsWith('{')
-        if (loopStack.length && /^}/.test(l) && indent <= loopStack[loopStack.length - 1]) { loopStack.pop(); continue }
+        if (loopStack.length && /^}/.test(l) && indent <= loopStack[loopStack.length - 1]) loopStack.pop()
       }
       const inLoop = loopStack.length > 0
       if (opensLoop) loopStack.push(indent)
 
       // ---------------- correctness
-      if ((js || ['swift', 'java', 'kt', 'cs'].includes(ext)) && /\bcatch\b/.test(l) && /\bcatch\s*(?:\([^)]*\)\s*)?\{\s*\}/.test(l + ' ' + next))
+      if (context ? context.emptyCatch.has(i) : (js || ['swift', 'java', 'kt', 'cs'].includes(ext)) && /\bcatch\b/.test(l) && /\bcatch\s*(?:\([^)]*\)\s*)?\{\s*\}/.test(l + (/[\s{]$/.test(l) ? ' ' + next : '')))
         add(i, 'Bug risk', 'medium', 'likely', 'Silent error handling', 'An empty catch hides the failure from the caller.',
           'A failed load can look like a successful empty result, and nobody hears about it.', 'Handle the expected error explicitly. Test what the caller sees when the input is invalid.')
-      if (py && /^except\b[^:]*:\s*pass\s*$/.test(l.endsWith(':') ? l + ' ' + next : l))
+      if (py && /^except\b[^:]*:\s*pass\s*$/.test(l.endsWith(':') ? l + ' ' + next : l) &&
+          !intentional(r.split('#')[1] || '') && !(l.endsWith(':') && intentional((raw[i + 1] || '').split('#')[1] || '')))
         add(i, 'Bug risk', 'medium', 'likely', 'Exception discarded', 'The exception is swallowed without signalling what went wrong.',
           'Errors disappear, so a later failure shows up far from its cause.', 'Handle the expected exception or let the caller decide how to recover.')
       else if (py && /^except\s*:/.test(l))
@@ -541,10 +652,10 @@ globalThis.PerchEngine = (() => {
       if (py && /\bre\.(?:match|search|fullmatch)\([^)]*\)\.group\(/.test(l))
         add(i, 'Bug risk', 'medium', 'likely', 'No-match case is not handled', 're.match returns None when nothing matches.',
           'Calling .group() on None raises AttributeError for input that does not match.', 'Store the match, check it, then read the group.')
-      if (js && /\.match\([^)]*\)\s*\[/.test(l))
+      if (context ? context.unsafeMatch.has(i) : js && /\.match\([^)]*\)\s*\[/.test(l))
         add(i, 'Bug risk', 'medium', 'likely', 'No-match case is not handled', 'match returns null when the pattern does not match.',
-          'Indexing null throws TypeError for input that does not match.', 'Check the result first, or use optional chaining: text.match(re)?.[1].')
-      if (js && /\.find\([^;]*\)\s*\.(?!\.)[\w$]/.test(l) && !/\.find\([^;]*\)\s*\?\./.test(l))
+          'Reading a property of null throws TypeError for input that does not match.', 'Check the result first, or use optional chaining: text.match(re)?.[1].')
+      if (context ? context.unsafeFind.has(i) : js && /\.find\([^;]*\)\s*\.(?!\.)[\w$]/.test(l) && !/\.find\([^;]*\)\s*\?\./.test(l))
         add(i, 'Bug risk', 'medium', 'possible', 'Missing item is not handled', 'find returns undefined when nothing matches.',
           'Reading a property of undefined throws TypeError.', 'Check the result, or use ?. and a fallback.')
 
@@ -553,12 +664,12 @@ globalThis.PerchEngine = (() => {
           (ext === 'swift' && /\.sorted\(\)\.(first|last)\b/.test(l)))
         add(i, 'Performance', 'low', 'likely', 'Full sort for one item', 'The whole collection is ordered just to pick one value.' + (js ? ' Array.sort also changes the original array.' : ''),
           'Sorting is O(n log n); one pass is O(n), and an in-place sort can surprise other code using the array.', 'Use a single pass to find the minimum or maximum if you only need one result. Check ties, ordering and empty input.')
-      if (js && /\.filter\([^;]*\.(?:includes|indexOf)\(/.test(l))
-        add(i, 'Performance', 'low', 'possible', 'Nested search inside filter', 'Each item is looked up in another array with includes or indexOf.',
-          'That is O(n × m): fine for 10 items, slow for 10,000.', 'Build a Set once, then use set.has(item).')
-      else if (inLoop && js && /\.(?:includes|indexOf)\(/.test(l))
-        add(i, 'Performance', 'low', 'possible', 'Linear search inside a loop', 'includes/indexOf scans the whole array on every pass of the loop.',
-          'The loop becomes O(n²) as the data grows.', 'Build a Set before the loop and use has().')
+      if (context ? context.filters.has(i) : js && /\.filter\([^;]*\.(?:includes|indexOf)\(/.test(l))
+        add(i, 'Performance', 'low', 'possible', 'Nested search inside filter', 'The filter callback calls includes or indexOf for each item.',
+          'Scanning m entries for each of n items can cost O(n × m).', 'For array membership, build a Set once and use set.has(item).')
+      else if (context ? context.searches.has(i) : inLoop && js && /\.(?:includes|indexOf)\(/.test(l))
+        add(i, 'Performance', 'low', 'possible', 'Linear search inside a loop', 'Each pass may scan a collection with includes or indexOf.',
+          'For n passes over m items, this can cost O(n × m).', 'For repeated array membership checks, build a Set once. Keep indexOf if you need the position.')
       if (inLoop && py && /\bif\s+(?:not\s+)?\w+\s+(?:not\s+)?in\s+(\w+)\s*:/.test(l)) {
         const name = /\bin\s+(\w+)\s*:/.exec(l)[1]
         if (new RegExp('^\\s*' + name + '\\s*=\\s*(?:\\[|list\\()', 'm').test(lines.join('\n')))
@@ -568,9 +679,9 @@ globalThis.PerchEngine = (() => {
       if (inLoop && ((py && /\.(?:pop\(\s*0\s*\)|insert\(\s*0\s*,)/.test(l)) || (js && /\.(?:shift|unshift)\(/.test(l))))
         add(i, 'Performance', 'low', 'possible', 'Front-of-list operation in a loop', 'Removing or inserting at the front shifts every other element.',
           'Repeated in a loop this is O(n²).', py ? 'Use collections.deque and popleft()/appendleft().' : 'Read with an index, or reverse once and use pop()/push().')
-      if (inLoop && ((py && /\bre\.compile\(/.test(l)) || (js && /\bnew\s+RegExp\(/.test(l))))
+      if (inLoop && ((py && /\bre\.compile\(\s*[rubf]*Q\s*\)/i.test(l)) || (context ? context.patterns.has(i) : js && /\bnew\s+RegExp\(/.test(l))))
         add(i, 'Performance', 'low', 'possible', 'Pattern rebuilt on every pass', 'The regular expression is compiled again on each iteration.',
-          'This repeats work that only needs doing once.', 'Create the pattern once, before the loop.')
+          'This can repeat setup work.', 'If the pattern has no mutable match state, create it once before the loop.')
       if (inLoop && js && /\bawait\b/.test(l) && /\bfetch\(|\bawait\s+\w+\.(?:get|post|query|find)\(/.test(l))
         add(i, 'Performance', 'low', 'possible', 'Requests run one at a time', 'Each loop pass waits for the previous request to finish.',
           'Ten 200 ms requests take 2 seconds instead of about 200 ms.', 'If the requests are independent, start them together with Promise.all.')
@@ -587,7 +698,7 @@ globalThis.PerchEngine = (() => {
           'The extra call adds noise and, in Python 2 style code, a copy.', 'Drop .keys().', fix(i, /(\bin\s+\w+)\.keys\(\)/, (s, head) => head))
 
       // ---------------- security
-      if ((js && /(?:^|[^\w$.])eval\s*\(|\bnew\s+Function\s*\(/.test(l)) || (py && /(?:^|[^\w.])(?:eval|exec)\s*\(/.test(l)))
+      if ((context ? context.execution.has(i) : js && /(?:^|[^\w$.])eval\s*\(|\bnew\s+Function\s*\(/.test(l)) || (py && /(?:^|[^\w.])(?:eval|exec)\s*\(/.test(l)))
         add(i, 'Security', 'high', 'likely', 'Code built from text is executed', 'eval/exec runs a string as code.',
           'If any part of that string comes from a user, file or network, they can run their own code.', py ? 'Use ast.literal_eval for literals, or a dict of allowed operations.' : 'Use JSON.parse for data, or a lookup table of allowed functions.')
       // a fixed string literal (a quote in the original where the masked line shows Q) is safe; a name such as Q is not.
@@ -639,7 +750,7 @@ globalThis.PerchEngine = (() => {
       if (py && /^(list|dict|str|sum|max|min|len|set|map|filter|open)\s*=[^=]/.test(l))
         add(i, 'Cleanup', 'low', 'likely', 'Built-in name replaced', l.split('=')[0].trim() + ' now hides Python’s built-in of the same name.',
           'Later calls like ' + l.split('=')[0].trim() + '(...) in this scope fail or behave differently.', 'Pick a more specific name.')
-      if (js && /^console\.(?:log|debug)\(/.test(l) && !/test|spec|script|cli|bin\//i.test(path))
+      if (js && /^console\.(?:log|debug)\(/.test(l) && !quietLogs)
         add(i, 'Cleanup', 'low', 'possible', 'Debug output left in', 'console.log in application code.',
           'Logs can expose data in the user’s console and add noise.', 'Remove it, or route it through a logger that can be switched off.')
       if (/^(?:raise NotImplementedError\b|(?:todo!|unimplemented!|TODO)\(\))/.test(l) ||
@@ -654,7 +765,7 @@ globalThis.PerchEngine = (() => {
           'Two of the same item would be charged once.', 'If price is per unit, multiply by quantity. Test two units at 10 each and expect 20.')
 
       // ---------------- feature ideas
-      if (js && /\blocalStorage\.setItem\(/.test(l))
+      if (context ? context.restore.has(i) : js && /\blocalStorage\.setItem\(/.test(l))
         add(i, 'Feature', 'info', 'possible', 'Offer a restore option', 'This view saves data locally. A returning user might want to resume their work.', '',
           'If you do not already offer it, preview the saved state and let the user restore or discard it. Handle stale data.')
       if (js && /\bawait\s+fetch\s*\(/.test(l))
@@ -670,8 +781,7 @@ globalThis.PerchEngine = (() => {
 
       // ---------------- repeated block within the same file
       if (!duplicateLocal && l.length > 8 && i + 6 <= lines.length) {
-        const part = lines.slice(i, i + 6).map(s => s.trim())
-        if (part.filter(s => s.length > 10).length >= 4) {
+        if (repeatedCode(lines, i)) {
           const key = raw.slice(i, i + 6).map(s => s.trim()).join('\n')
           const other = local.get(key)
           if (other === undefined) local.set(key, i)
@@ -692,11 +802,8 @@ globalThis.PerchEngine = (() => {
     // Semantics on a real syntax tree (docs/semantic.js): reachability, missing returns, constant
     // values, async and void results, values overwritten unread. Facts about exported functions go
     // to the project summary for checks across files.
-    if (globalThis.PerchSemantic && syntaxOk) {
-      if (js && globalThis.babelParser && text.length <= 400000) {
-        try { notes.facts = PerchSemantic.analyzeJs(text, ext, add) } catch { notes.facts = null }
-      } else if (py) PerchSemantic.analyzePython(lines, add)
-    }
+    if (notes.facts) for (const args of semantic) add(...args)
+    if (py && globalThis.PerchSemantic && syntaxOk) PerchSemantic.analyzePython(lines, add)
     // Rules about a JavaScript built-in: drop the finding where the name is a local binding on that
     // line (function f(parseInt) {...}), using scope resolution on the syntax tree. Without a tree,
     // fall back to any declaration of the name in the file.
@@ -826,7 +933,7 @@ globalThis.PerchEngine = (() => {
           const blocks = []
           for (let i = 0; i + 6 <= lines.length && blocks.length < 4000; i++) {
             const l = lines[i].trim()
-            if (l.length <= 8 || lines.slice(i, i + 6).filter(s => s.trim().length > 10).length < 4) continue
+            if (l.length <= 8 || !repeatedCode(lines, i)) continue
             blocks.push([i, raw.slice(i, i + 6).map(s => s.trim()).join('\n')])
           }
           const fileNotes = analyzeFile(path, text)

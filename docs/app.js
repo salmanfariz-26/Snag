@@ -51,12 +51,12 @@ const digest=t=>{let h=0x811c9dc5;for(let i=0;i<t.length;i++)h=Math.imul(h^t.cha
 // workspaces (pasted code, selected files) are never saved, so a dismissal there can't reach another
 // project. Older keys had no workspace and could belong to any project, so they are not carried over.
 function stored(){try{localStorage.removeItem('perch-dismissed');localStorage.removeItem('perch-dismissed-v2');return new Set(JSON.parse(localStorage.getItem('perch-dismissed-v3')||'[]'))}catch{return new Set()}}
-function persist(){try{localStorage.setItem('perch-dismissed-v3',JSON.stringify([...muted].filter(k=>!k.startsWith(PerchFeedback.SESSION)).slice(-2000)))}catch{}}
+function persist(){try{localStorage.setItem('perch-dismissed-v3',JSON.stringify([...muted].filter(k=>!k.startsWith(PerchFeedback.SESSION)).slice(-2000)))}catch{notice('Could not save dismissed findings. Changes apply in this tab only.')}}
 let handle=null, cache=new Map(), epoch=0, worker, busy=false, paused=false, pip=null
 let notes=[], sources=[], muted=stored(), ideas=false, active='', visible=[], request=0
 // Feedback stays in this browser: rule names, counts and fingerprint hashes, never code (docs/feedback.js).
 let prefs=PerchFeedback.load((()=>{try{return localStorage.getItem('perch-feedback-v1')}catch{return null}})())
-function keep(){try{localStorage.setItem('perch-feedback-v1',PerchFeedback.save(prefs))}catch{}}
+function keep(){try{localStorage.setItem('perch-feedback-v1',PerchFeedback.save(prefs))}catch{notice('Could not save feedback settings. Changes apply in this tab only.')}}
 // Workspace identity for hidden rules. A folder opened through the folder picker gets a random id,
 // kept with its handle in IndexedDB and matched again with isSameEntry, so two folders called "src"
 // never share settings and no path is stored. Pasted code, selected files and folders read through
@@ -171,7 +171,9 @@ function detail(panel,n){
     how.onclick=openPrefs;p.append(how);body.append(p)
   }
   const src=el('div','source')
-  const lines=sources.find(s=>s.path===n.path).text.split(/\r\n?|\n/)
+  const source=sources.find(s=>s.path===n.path)
+  const lines=source?source.text.split(/\r\n?|\n/):[]
+  if(!source)src.append(el('p','','Source unavailable. Review the project again to refresh this finding.'))
   const start=Math.max(0,Math.min(n.line-4,lines.length-7))
   for(let i=start;i<Math.min(start+7,lines.length);i++){
     const div=el('div','line'+(i+1===n.line?' hit':''))
@@ -283,7 +285,7 @@ function analyze(input,skipped=0,partial=false){
     busy=false
     sources=input
     const files=new Map(input.map(s=>[s.path,s.text.split(/\r\n?|\n/)]))
-    notes=data.notes.map(n=>({...n,code:files.get(n.path)[n.line-1]}))
+    notes=data.notes.map(n=>({...n,code:files.get(n.path)?.[n.line-1] ?? ''}))
     const count=[...files.values()].reduce((sum,l)=>sum+l.length,0)
     $('metrics').textContent=[input.length+(input.length===1?' file':' files'),count.toLocaleString()+' lines',
       (data.elapsed<1?'<1':Math.round(data.elapsed))+' ms analysis',data.project&&data.project.resolved?data.project.resolved.toLocaleString()+(data.project.resolved===1?' import':' imports')+' linked':'',data.reused?data.reused+' unchanged':'',skipped?skipped+' skipped':''].filter(Boolean).join('  ·  ')
