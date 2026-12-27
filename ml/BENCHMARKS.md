@@ -242,6 +242,8 @@ This input is Python and Java, so the 3.7 column shows the cost of loading the p
 
 Timings vary by a few milliseconds between runs. The 3.4 structure pass costs about 0.8 ms per 1,000 lines on the full corpus.
 
+**3.9.0, by language.** Full warm review, median of 10 runs in one process, 3.8.2 and 3.9.0 on identical files (Apple M5, Node 26.5): the Python and Java input above, 35 ms for both; this repository's own JavaScript and TypeScript (21 files, 6,885 lines, without `docs/vendor` and `docs/model.js`), 347 ms and 310 ms. In a separate timed run, the step that works on the syntax tree took about 45% of the JavaScript time, and parsing alone about 5%. The rest has not been broken down.
+
 Node's own start-up is about 27 ms of each cold start. Heap figures move with garbage collection and are indicative only.
 
 ## 3.7.1: one parser, path aliases, boundaries

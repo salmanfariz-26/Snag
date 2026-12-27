@@ -51,7 +51,7 @@ Logic and complexity checks (3.4): the branch count matches one computed with Py
 
 Checks across files (3.5): on ten installed Python packages (1.56 million lines) and four JavaScript and TypeScript projects, imports were linked to the same file Python itself picks 99.65% of the time. Bugs injected into those projects were found 96 to 97% of the time: misspelled imported names, and an extra argument in a call into another file. On the unchanged code, only 3 errors were reported, all genuine.
 
-A full review of 10,500 lines takes about 39 ms in Node on an Apple M5; after an edit, only the changed file is analysed again (about 1 ms), and the links between files are rebuilt in a few milliseconds. Verify suggestions with tests.
+A full review of 10,500 lines of Python and Java takes about 39 ms in Node on an Apple M5; after an edit, only the changed file is analysed again (about 1 ms), and the links between files are rebuilt in a few milliseconds. JavaScript and TypeScript take longer: about 310 ms for the 6,900 lines in this repository. Verify suggestions with tests.
 
 To run the web app locally, clone the repository and run `python3 -m http.server 8080 --bind 127.0.0.1 --directory docs` from its root. Visit [localhost](http://127.0.0.1:8080/). Opening index.html directly may prevent loading the worker. Run `node tests-web/checks.mjs` to test the engine (Node 22 or later, no packages). GitHub Actions runs the engine, Python, browser and macOS checks on every pull request (see [Architecture](docs/ARCHITECTURE.md#tests)). An optional UI smoke test, `python3 tests-web/browser.py`, requires Python Playwright with Chromium installed. To retrain or re-measure the model, follow [ml/README.md](ml/README.md#reproduce).
 
