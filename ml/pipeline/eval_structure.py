@@ -76,6 +76,32 @@ def corpus() -> tuple[list[dict], list[dict]]:
     return py, java
 
 
+def complexity_stats(pairs: list[tuple[int, int]], total_defs: int) -> dict:
+    if not pairs:
+        raise ValueError("No functions matched the Python AST. Check the input corpus and metrics.")
+    observed, reference = zip(*pairs)
+    correlation = None
+    if len(set(observed)) > 1 and len(set(reference)) > 1:
+        correlation = round(statistics.correlation(observed, reference), 4)
+    diff = [a - b for a, b in pairs]
+    flag_ours = [a >= 16 for a, _ in pairs]
+    flag_ref = [b >= 16 for _, b in pairs]
+    tp = sum(x and y for x, y in zip(flag_ours, flag_ref))
+    fp = sum(x and not y for x, y in zip(flag_ours, flag_ref))
+    fn = sum(y and not x for x, y in zip(flag_ours, flag_ref))
+    count = len(pairs)
+    return {
+        "functions_in_ast": total_defs, "functions_matched": len(pairs),
+        "exact": round(sum(d == 0 for d in diff) / count, 4),
+        "within_1": round(sum(abs(d) <= 1 for d in diff) / count, 4),
+        "mean_difference": round(statistics.mean(diff), 3),
+        "pearson_r": correlation,
+        "complex_flag_threshold": 16,
+        "complex_flag": {"agree_flagged": tp, "only_ours": fp, "only_reference": fn,
+                         "precision": round(tp / max(1, tp + fp), 4), "recall": round(tp / max(1, tp + fn), 4)},
+    }
+
+
 def main() -> None:
     report = {}
     py_files, java_files = corpus()
@@ -87,7 +113,7 @@ def main() -> None:
             f["tree"] = ast.parse(f["text"])
             valid.append(f)
         except (SyntaxError, ValueError, RecursionError):
-            pass
+            continue
     ours = {(m["path"], m["line"]): m for m in node("run_metrics.mjs", [{"path": f["path"], "text": f["text"]} for f in valid])}
     pairs = []
     for f in valid:
@@ -97,22 +123,7 @@ def main() -> None:
                 if m and m["name"] == n.name:
                     pairs.append((m["complexity"], reference_complexity(n)))
     total_defs = sum(1 for f in valid for n in ast.walk(f["tree"]) if isinstance(n, (ast.FunctionDef, ast.AsyncFunctionDef)))
-    diff = [a - b for a, b in pairs]
-    flag_ours = [a >= 16 for a, _ in pairs]
-    flag_ref = [b >= 16 for _, b in pairs]
-    tp = sum(x and y for x, y in zip(flag_ours, flag_ref))
-    fp = sum(x and not y for x, y in zip(flag_ours, flag_ref))
-    fn = sum(y and not x for x, y in zip(flag_ours, flag_ref))
-    report["complexity_vs_python_ast"] = {
-        "functions_in_ast": total_defs, "functions_matched": len(pairs),
-        "exact": round(sum(d == 0 for d in diff) / len(pairs), 4),
-        "within_1": round(sum(abs(d) <= 1 for d in diff) / len(pairs), 4),
-        "mean_difference": round(statistics.mean(diff), 3),
-        "pearson_r": round(statistics.correlation([a for a, _ in pairs], [b for _, b in pairs]), 4),
-        "complex_flag_threshold": 16,
-        "complex_flag": {"agree_flagged": tp, "only_ours": fp, "only_reference": fn,
-                         "precision": round(tp / max(1, tp + fp), 4), "recall": round(tp / max(1, tp + fn), 4)},
-    }
+    report["complexity_vs_python_ast"] = complexity_stats(pairs, total_defs)
 
     # ---- 2. real bug/fix statements
     def py_stmt(s: str) -> str:
